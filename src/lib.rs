@@ -99,7 +99,9 @@ impl VersionChecker {
         });
     }
 
-    fn recv_update(&self, timeout: Duration) -> Option<String> {
+    /// Wait up to `timeout` for the result of the background check.
+    /// Returns the newer version, or None if no update is available or the check has not finished.
+    pub fn recv_update(&self, timeout: Duration) -> Option<String> {
         let mut guard = self.receiver.lock().ok()?;
         let rx = guard.as_ref()?;
         match rx.recv_timeout(timeout) {
