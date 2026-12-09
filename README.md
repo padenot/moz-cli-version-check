@@ -29,7 +29,9 @@ Call `check_async()` near startup and `print_warning()` after the tool's output.
 `print_warning()` waits up to 500 ms for a result; `print_warning_sync()` waits up
 to six seconds. Network and cache errors do not abort the tool.
 
-When an update is available, stderr includes:
+When an update is available, the print methods write to stderr at most once
+every 24 hours per tool. The library stores notice timestamps in
+`~/.mozbuild/tool-update-notices/`. The request interval is configured separately.
 
 ```text
 Note: A newer version of your-tool is available (current: 0.1.0, latest: 0.2.0)

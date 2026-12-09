@@ -1,7 +1,8 @@
 [package]
 name = "moz-cli-version-check"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
+rust-version = "1.89"
 description = "Version checking library for Mozilla CLI tools"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/padenot/moz-cli-version-check"

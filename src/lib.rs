@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs;
-use std::io::Write;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::Mutex;
@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_CHECK_INTERVAL_SECONDS: u64 = 86400;
+const NOTICE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const CHECK_TIMEOUT_SECONDS: u64 = 5;
 const UPDATE_CHECK_INTERVAL_ENV: &str = "MOZTOOLS_UPDATE_CHECK_INTERVAL_SECONDS";
 
@@ -113,6 +114,8 @@ impl VersionChecker {
         }
     }
 
+    /// Print an update notice at most once every 24 hours per tool.
+    ///
     /// # Clap integration
     ///
     /// If your CLI uses clap, you must use `Parser::try_parse()` instead of
@@ -121,15 +124,20 @@ impl VersionChecker {
     /// call `e.print()` first in the `Err` branch, then `print_warning()`, then
     /// `std::process::exit(e.exit_code())`. See the README for a full example.
     pub fn print_warning(&self) {
-        if let Some(ref latest_version) = self.recv_update(Duration::from_millis(500)) {
-            eprint!("{}", self.notice(latest_version));
-        }
+        self.print_warning_with_timeout(Duration::from_millis(500));
     }
 
     /// See [`print_warning`](Self::print_warning) for clap integration notes.
     pub fn print_warning_sync(&self) {
-        if let Some(ref latest_version) = self.recv_update(Duration::from_secs(6)) {
-            eprint!("{}", self.notice(latest_version));
+        self.print_warning_with_timeout(Duration::from_secs(6));
+    }
+
+    fn print_warning_with_timeout(&self, timeout: Duration) {
+        let Some(latest_version) = self.recv_update(timeout) else {
+            return;
+        };
+        if claim_notice(&self.tool_name).unwrap_or(false) {
+            eprint!("{}", self.notice(&latest_version));
         }
     }
 
@@ -166,6 +174,47 @@ fn format_notice(
 
 fn get_cache_path() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".mozbuild").join("tool-versions.json"))
+}
+
+fn claim_notice(tool_name: &str) -> io::Result<bool> {
+    let Some(cache_path) = get_cache_path() else {
+        return Ok(false);
+    };
+    let directory = cache_path.with_file_name("tool-update-notices");
+    fs::create_dir_all(&directory)?;
+    // Encode the name so it forms a single filename on every platform.
+    let filename: String = tool_name
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let mut stamp = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join(format!("{filename}.stamp")))?;
+
+    // Keep the read and write under the same lock across invocations.
+    if stamp.try_lock().is_err() {
+        return Ok(false);
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_millis();
+    let mut previous = [0; size_of::<u128>()];
+    match stamp.read_exact(&mut previous) {
+        Ok(()) => {
+            if now.saturating_sub(u128::from_le_bytes(previous)) < NOTICE_INTERVAL.as_millis() {
+                return Ok(false);
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {}
+        Err(error) => return Err(error),
+    }
+    stamp.rewind()?;
+    stamp.write_all(&now.to_le_bytes())?;
+    Ok(true)
 }
 
 fn get_current_timestamp() -> u64 {
